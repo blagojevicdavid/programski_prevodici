@@ -1,1 +1,501 @@
-David
+PRETPOSTAVKE
+Datoteka izleti.bin je data (vec postoji) i program je otvara direktno, bez odabira i formiranja, jer zadatak to ne trazi.
+Redni broj bloka i redni broj sloga u bloku broje se od 0.
+Logicki obrisani slogovi se ne prikazuju i ne ulaze u brojanje (1.c) ni u izvestaj (2.a).
+Struktura iz 2.a.i je dinamicki niz slogova izvestaja; kljuc izvestaja je sifra turistickog vodica, oznaka kraja -1.
+Ako izvestaj.bin vec postoji, kreiranje ga formira iznova.
+
+KORAK 1 | definicije_struktura_podataka.h | DODATI
+MJESTO: novi fajl
+#ifndef DEFINICIJE_STRUKTURA_PODATAKA_H
+#define DEFINICIJE_STRUKTURA_PODATAKA_H
+
+#define FB 3
+#define FB_IZV 2
+#define OZNAKA_KRAJA_DATOTEKE -1
+
+KORAK 2 | definicije_struktura_podataka.h | DODATI
+MJESTO: na kraj fajla, ispod #define OZNAKA_KRAJA_DATOTEKE -1
+struct slog_st {
+    int sifra_izleta;
+    char naziv_izleta[31];
+    int trajanje_izleta;
+    int sifra_turistickog_vodica;
+    char ime_turistickog_vodica[21];
+    char drzava[21];
+    int obrisan;
+};
+typedef struct slog_st SLOG;
+
+struct blok_st {
+    SLOG slogovi[FB];
+};
+typedef struct blok_st BLOK;
+
+KORAK 3 | definicije_struktura_podataka.h | DODATI
+MJESTO: na kraj fajla, ispod typedef struct blok_st BLOK;
+/* slog izvestaja, kljuc je sifra turistickog vodica */
+struct izv_slog_st {
+    int sifra_turistickog_vodica;
+    char ime_turistickog_vodica[21];
+    int broj_izleta;
+    int obrisan;
+};
+typedef struct izv_slog_st IZV_SLOG;
+
+struct izv_blok_st {
+    IZV_SLOG slogovi[FB_IZV];
+};
+typedef struct izv_blok_st IZV_BLOK;
+
+KORAK 4 | definicije_struktura_podataka.h | DODATI
+MJESTO: na kraj fajla, ispod typedef struct izv_blok_st IZV_BLOK;
+void inicijalizuj_blok_izv(IZV_BLOK *blok);
+void ispisi_slog(SLOG *slog);
+void ispisi_slog_izv(IZV_SLOG *slog);
+
+#endif
+
+KORAK 5 | serijska_datoteka.h | DODATI
+MJESTO: novi fajl
+#ifndef SERIJSKA_DATOTEKA_H
+#define SERIJSKA_DATOTEKA_H
+
+#include <stdio.h>
+#include "definicije_struktura_podataka.h"
+
+int logicko_brisanje_duzih_izleta(FILE *f, int granica_sati, int *broj_obrisanih);
+int ispis_sadrzaja(FILE *f);
+int broj_izleta_vodica(FILE *f, int sifra_vodica, int *broj_izleta, char *ime_vodica);
+
+#endif
+
+KORAK 6 | izvestaj.h | DODATI
+MJESTO: novi fajl
+#ifndef IZVESTAJ_H
+#define IZVESTAJ_H
+
+#include <stdio.h>
+#include "definicije_struktura_podataka.h"
+
+int agregiraj_vodice(FILE *f, int granica_sati, IZV_SLOG **vodici, int *broj_vodica);
+int formiranje_izvestaja(const char *naziv);
+int dodaj_slog_izv(FILE *f, IZV_SLOG *novi_slog);
+int kreiranje_izvestaja(FILE *f, const char *naziv_izvestaja, int granica_sati);
+int ispis_sadrzaja_izv(const char *naziv_izvestaja);
+
+#endif
+
+KORAK 7 | definicije_struktura_podataka.c | DODATI
+MJESTO: novi fajl
+#include <stdio.h>
+#include <string.h>
+#include "definicije_struktura_podataka.h"
+
+void inicijalizuj_blok_izv(IZV_BLOK *blok)
+{
+    memset(blok, 0, sizeof(IZV_BLOK));
+}
+
+KORAK 8 | definicije_struktura_podataka.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije inicijalizuj_blok_izv
+void ispisi_slog(SLOG *slog)
+{
+    printf("sifra izleta: %d, naziv: %s, trajanje: %d h, sifra vodica: %d, ime vodica: %s, drzava: %s\n",
+           slog->sifra_izleta, slog->naziv_izleta, slog->trajanje_izleta,
+           slog->sifra_turistickog_vodica, slog->ime_turistickog_vodica, slog->drzava);
+}
+
+KORAK 9 | definicije_struktura_podataka.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije ispisi_slog
+void ispisi_slog_izv(IZV_SLOG *slog)
+{
+    printf("sifra vodica: %d, ime vodica: %s, broj izleta: %d\n",
+           slog->sifra_turistickog_vodica, slog->ime_turistickog_vodica, slog->broj_izleta);
+}
+
+KORAK 10 | serijska_datoteka.c | DODATI
+MJESTO: novi fajl
+#include <stdio.h>
+#include <string.h>
+#include "serijska_datoteka.h"
+
+/* 1. a) logicko brisanje svih izleta koji traju duze od granica_sati */
+int logicko_brisanje_duzih_izleta(FILE *f, int granica_sati, int *broj_obrisanih)
+{
+    BLOK blok;
+    int i, izmenjen, kraj = 0;
+
+    *broj_obrisanih = 0;
+    if (f == NULL)
+        return 2;
+    fseek(f, 0, SEEK_SET);
+    while (kraj == 0 && fread(&blok, sizeof(BLOK), 1, f) == 1) {
+        izmenjen = 0;
+        for (i = 0; i < FB; i++) {
+            if (blok.slogovi[i].sifra_izleta == OZNAKA_KRAJA_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (blok.slogovi[i].obrisan == 0 && blok.slogovi[i].trajanje_izleta > granica_sati) {
+                blok.slogovi[i].obrisan = 1;
+                izmenjen = 1;
+                (*broj_obrisanih)++;
+            }
+        }
+        if (izmenjen == 1) {
+            fseek(f, -(long)sizeof(BLOK), SEEK_CUR);
+            if (fwrite(&blok, sizeof(BLOK), 1, f) != 1)
+                return 2;
+            fseek(f, 0, SEEK_CUR);
+        }
+    }
+    fflush(f);
+    return 0;
+}
+
+KORAK 11 | serijska_datoteka.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije logicko_brisanje_duzih_izleta
+/* 1. b) prikaz svih slogova sa rednim brojem bloka i rednim brojem sloga u bloku */
+int ispis_sadrzaja(FILE *f)
+{
+    BLOK blok;
+    int i, redni_broj_bloka = 0;
+
+    if (f == NULL)
+        return 2;
+    fseek(f, 0, SEEK_SET);
+    while (fread(&blok, sizeof(BLOK), 1, f) == 1) {
+        for (i = 0; i < FB; i++) {
+            if (blok.slogovi[i].sifra_izleta == OZNAKA_KRAJA_DATOTEKE)
+                break;
+            if (blok.slogovi[i].obrisan == 1)
+                continue;
+            printf("[blok %d, slog %d] ", redni_broj_bloka, i);
+            ispisi_slog(&blok.slogovi[i]);
+        }
+        redni_broj_bloka++;
+    }
+    return 0;
+}
+
+KORAK 12 | serijska_datoteka.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije ispis_sadrzaja
+/* 1. c) broj izleta koje vodi turisticki vodic sa zadatom sifrom */
+/* status: 0 - vodic nadjen, 1 - vodic ne vodi nijedan izlet, 2 - greska */
+int broj_izleta_vodica(FILE *f, int sifra_vodica, int *broj_izleta, char *ime_vodica)
+{
+    BLOK blok;
+    int i, kraj = 0;
+
+    *broj_izleta = 0;
+    ime_vodica[0] = '\0';
+    if (f == NULL)
+        return 2;
+    fseek(f, 0, SEEK_SET);
+    while (kraj == 0 && fread(&blok, sizeof(BLOK), 1, f) == 1) {
+        for (i = 0; i < FB; i++) {
+            if (blok.slogovi[i].sifra_izleta == OZNAKA_KRAJA_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (blok.slogovi[i].obrisan == 0 && blok.slogovi[i].sifra_turistickog_vodica == sifra_vodica) {
+                (*broj_izleta)++;
+                strcpy(ime_vodica, blok.slogovi[i].ime_turistickog_vodica);
+            }
+        }
+    }
+    if (*broj_izleta == 0)
+        return 1;
+    return 0;
+}
+
+KORAK 13 | izvestaj.c | DODATI
+MJESTO: novi fajl
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "izvestaj.h"
+
+/* 2. a) i. agregiranje: dinamicki niz (sifra vodica, ime vodica, broj izleta duzih od granica_sati) */
+int agregiraj_vodice(FILE *f, int granica_sati, IZV_SLOG **vodici, int *broj_vodica)
+{
+    BLOK blok;
+    IZV_SLOG *niz = NULL, *privremeni;
+    int i, j, n = 0, kapacitet = 0, kraj = 0;
+
+    *vodici = NULL;
+    *broj_vodica = 0;
+    if (f == NULL)
+        return 2;
+    fseek(f, 0, SEEK_SET);
+    while (kraj == 0 && fread(&blok, sizeof(BLOK), 1, f) == 1) {
+        for (i = 0; i < FB; i++) {
+            if (blok.slogovi[i].sifra_izleta == OZNAKA_KRAJA_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (blok.slogovi[i].obrisan == 1 || blok.slogovi[i].trajanje_izleta <= granica_sati)
+                continue;
+            for (j = 0; j < n; j++)
+                if (niz[j].sifra_turistickog_vodica == blok.slogovi[i].sifra_turistickog_vodica)
+                    break;
+            if (j < n) {
+                niz[j].broj_izleta++;
+                continue;
+            }
+            if (n == kapacitet) {
+                if (kapacitet == 0)
+                    kapacitet = 4;
+                else
+                    kapacitet = kapacitet * 2;
+                privremeni = (IZV_SLOG *)realloc(niz, kapacitet * sizeof(IZV_SLOG));
+                if (privremeni == NULL) {
+                    free(niz);
+                    return 2;
+                }
+                niz = privremeni;
+            }
+            memset(&niz[n], 0, sizeof(IZV_SLOG));
+            niz[n].sifra_turistickog_vodica = blok.slogovi[i].sifra_turistickog_vodica;
+            strcpy(niz[n].ime_turistickog_vodica, blok.slogovi[i].ime_turistickog_vodica);
+            niz[n].broj_izleta = 1;
+            niz[n].obrisan = 0;
+            n++;
+        }
+    }
+    *vodici = niz;
+    *broj_vodica = n;
+    return 0;
+}
+
+KORAK 14 | izvestaj.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije agregiraj_vodice
+int formiranje_izvestaja(const char *naziv)
+{
+    IZV_BLOK prvi_blok;
+    FILE *f = fopen(naziv, "wb");
+
+    if (f == NULL)
+        return 2;
+    inicijalizuj_blok_izv(&prvi_blok);
+    prvi_blok.slogovi[0].sifra_turistickog_vodica = OZNAKA_KRAJA_DATOTEKE;
+    if (fwrite(&prvi_blok, sizeof(IZV_BLOK), 1, f) != 1) {
+        fclose(f);
+        return 2;
+    }
+    fclose(f);
+    return 0;
+}
+
+KORAK 15 | izvestaj.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije formiranje_izvestaja
+/* sekvencijalni upis: slog ide na mesto prvog veceg kljuca, ostali se pomeraju udesno */
+int dodaj_slog_izv(FILE *f, IZV_SLOG *novi_slog)
+{
+    IZV_BLOK blok, novi_blok;
+    IZV_SLOG privremeni_slog, slog_za_upis = *novi_slog;
+    int i;
+
+    if (f == NULL)
+        return 2;
+    fseek(f, 0, SEEK_SET);
+    while (fread(&blok, sizeof(IZV_BLOK), 1, f) == 1) {
+        for (i = 0; i < FB_IZV; i++) {
+            if (blok.slogovi[i].sifra_turistickog_vodica == OZNAKA_KRAJA_DATOTEKE) {
+                blok.slogovi[i] = slog_za_upis;
+                if (i != FB_IZV - 1) {
+                    blok.slogovi[i + 1].sifra_turistickog_vodica = OZNAKA_KRAJA_DATOTEKE;
+                    fseek(f, -(long)sizeof(IZV_BLOK), SEEK_CUR);
+                    fwrite(&blok, sizeof(IZV_BLOK), 1, f);
+                    return 0;
+                } else {
+                    fseek(f, -(long)sizeof(IZV_BLOK), SEEK_CUR);
+                    fwrite(&blok, sizeof(IZV_BLOK), 1, f);
+                    inicijalizuj_blok_izv(&novi_blok);
+                    novi_blok.slogovi[0].sifra_turistickog_vodica = OZNAKA_KRAJA_DATOTEKE;
+                    fwrite(&novi_blok, sizeof(IZV_BLOK), 1, f);
+                    return 0;
+                }
+            }
+            if (blok.slogovi[i].sifra_turistickog_vodica == slog_za_upis.sifra_turistickog_vodica) {
+                if (blok.slogovi[i].obrisan == 1) {
+                    blok.slogovi[i] = slog_za_upis;
+                    fseek(f, -(long)sizeof(IZV_BLOK), SEEK_CUR);
+                    fwrite(&blok, sizeof(IZV_BLOK), 1, f);
+                    return 0;
+                } else {
+                    return 2;
+                }
+            }
+            if (blok.slogovi[i].sifra_turistickog_vodica > slog_za_upis.sifra_turistickog_vodica) {
+                privremeni_slog = blok.slogovi[i];
+                blok.slogovi[i] = slog_za_upis;
+                slog_za_upis = privremeni_slog;
+                if (i == FB_IZV - 1) {
+                    fseek(f, -(long)sizeof(IZV_BLOK), SEEK_CUR);
+                    fwrite(&blok, sizeof(IZV_BLOK), 1, f);
+                    fseek(f, 0, SEEK_CUR);
+                }
+            }
+        }
+    }
+    return 2;
+}
+
+KORAK 16 | izvestaj.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije dodaj_slog_izv
+/* 2. a) ii. upis agregiranih podataka u novu sekvencijalnu datoteku (f=2) */
+int kreiranje_izvestaja(FILE *f, const char *naziv_izvestaja, int granica_sati)
+{
+    IZV_SLOG *vodici;
+    FILE *izvestaj;
+    int i, broj_vodica, upisano = 0;
+
+    if (agregiraj_vodice(f, granica_sati, &vodici, &broj_vodica) != 0)
+        return 2;
+    if (formiranje_izvestaja(naziv_izvestaja) != 0) {
+        free(vodici);
+        return 2;
+    }
+    if ((izvestaj = fopen(naziv_izvestaja, "rb+")) == NULL) {
+        printf("Datoteka <%s> nije uspesno otvorena.\n", naziv_izvestaja);
+        free(vodici);
+        return 2;
+    }
+    for (i = 0; i < broj_vodica; i++) {
+        if (dodaj_slog_izv(izvestaj, &vodici[i]) == 0)
+            upisano++;
+    }
+    fclose(izvestaj);
+    free(vodici);
+    printf("U izvestaj je upisano slogova: %d\n", upisano);
+    return 0;
+}
+
+KORAK 17 | izvestaj.c | DODATI
+MJESTO: na kraj fajla, ispod funkcije kreiranje_izvestaja
+/* 2. b) prikaz svih slogova izvestaja sa rednim brojem bloka i rednim brojem sloga u bloku */
+int ispis_sadrzaja_izv(const char *naziv_izvestaja)
+{
+    IZV_BLOK blok;
+    FILE *f;
+    int i, redni_broj_bloka = 0;
+
+    if ((f = fopen(naziv_izvestaja, "rb")) == NULL) {
+        printf("Datoteka <%s> nije uspesno otvorena.\n", naziv_izvestaja);
+        return 2;
+    }
+    while (fread(&blok, sizeof(IZV_BLOK), 1, f) == 1) {
+        for (i = 0; i < FB_IZV; i++) {
+            if (blok.slogovi[i].sifra_turistickog_vodica == OZNAKA_KRAJA_DATOTEKE)
+                break;
+            if (blok.slogovi[i].obrisan == 1)
+                continue;
+            printf("[blok %d, slog %d] ", redni_broj_bloka, i);
+            ispisi_slog_izv(&blok.slogovi[i]);
+        }
+        redni_broj_bloka++;
+    }
+    fclose(f);
+    return 0;
+}
+
+KORAK 18 | main.c | DODATI
+MJESTO: novi fajl
+#include <stdio.h>
+#include "definicije_struktura_podataka.h"
+#include "serijska_datoteka.h"
+#include "izvestaj.h"
+
+#define NAZIV_ULAZNE_DATOTEKE "izleti.bin"
+#define NAZIV_IZVESTAJA "izvestaj.bin"
+#define GRANICA_BRISANJA 12
+#define GRANICA_IZVESTAJA 8
+
+KORAK 19 | main.c | DODATI
+MJESTO: na kraj fajla, ispod #define GRANICA_IZVESTAJA 8
+int main()
+{
+    FILE *f;
+    int izbor, status, sifra_vodica, broj;
+    char ime_vodica[21];
+
+    if ((f = fopen(NAZIV_ULAZNE_DATOTEKE, "rb+")) == NULL) {
+        printf("Datoteka <%s> nije uspesno otvorena.\n", NAZIV_ULAZNE_DATOTEKE);
+        return 1;
+    }
+    while (1) {
+        printf("\n1 - logicko brisanje izleta koji traju duze od 12 sati\n");
+        printf("2 - prikaz svih slogova datoteke izleti.bin\n");
+        printf("3 - broj izleta zadatog turistickog vodica\n");
+        printf("4 - kreiranje izvestaja izvestaj.bin\n");
+        printf("5 - prikaz svih slogova izvestaja\n0 - izlaz\nIzbor: ");
+        if (scanf("%d", &izbor) != 1 || izbor == 0)
+            break;
+        switch (izbor) {
+
+KORAK 20 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch (izbor) {)
+        case 1:
+            status = logicko_brisanje_duzih_izleta(f, GRANICA_BRISANJA, &broj);
+            if (status == 0)
+                printf("Logicki obrisano izleta: %d\n", broj);
+            else
+                printf("Greska pri logickom brisanju.\n");
+            break;
+
+KORAK 21 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch, iza case 1)
+        case 2:
+            ispis_sadrzaja(f);
+            break;
+
+KORAK 22 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch, iza case 2)
+        case 3:
+            printf("sifra turistickog vodica (100-999): ");
+            if (scanf("%d", &sifra_vodica) != 1 || sifra_vodica < 100 || sifra_vodica > 999) {
+                printf("Neispravna sifra vodica.\n");
+                break;
+            }
+            status = broj_izleta_vodica(f, sifra_vodica, &broj, ime_vodica);
+            if (status == 0)
+                printf("Vodic %d (%s) vodi izleta: %d\n", sifra_vodica, ime_vodica, broj);
+            else
+                printf("Vodic %d ne vodi nijedan izlet.\n", sifra_vodica);
+            break;
+
+KORAK 23 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch, iza case 3)
+        case 4:
+            status = kreiranje_izvestaja(f, NAZIV_IZVESTAJA, GRANICA_IZVESTAJA);
+            if (status != 0)
+                printf("Izvestaj nije uspesno kreiran.\n");
+            break;
+
+KORAK 24 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch, iza case 4)
+        case 5:
+            ispis_sadrzaja_izv(NAZIV_IZVESTAJA);
+            break;
+
+KORAK 25 | main.c | DODATI
+MJESTO: na kraj fajla (u main, unutar switch, iza case 5)
+        default:
+            printf("Nepoznata opcija.\n");
+        }
+        fflush(f);
+    }
+    fclose(f);
+    return 0;
+}
+
+POKRETANJE: gcc -Wall -Wextra -o program main.c definicije_struktura_podataka.c serijska_datoteka.c izvestaj.c && ./program
+
+KONTROLNA LISTA
+1. Svih 7 fajlova u istom folderu kao izleti.bin; nijedan korak preskocen.
+2. Polja u struct slog_st istim redoslijedom kao u zadatku (inace se izleti.bin pogresno cita).
+3. Kompajliranje bez ijednog upozorenja.
+4. Opcija 2 prije i poslije opcije 1: izleti duzi od 12 sati nestaju iz ispisa.
+5. Opcija 4 pa opcija 5: vodici rastuce po sifri, 2 sloga po bloku.

@@ -1,1 +1,305 @@
-Sule
+//main.c
+#include <stdio.h>
+#include "operacije_nad_datotekom.h"
+
+int main(void) {
+    int opcija, sifraVodica;
+    do {
+        printf("\n1. Logicko brisanje izleta duzih od 12 sati\n");
+        printf("2. Prikaz svih slogova (izleti.bin)\n");
+        printf("3. Broj izleta za zadatog vodica\n");
+        printf("4. Kreiranje izvestaja (izvestaj.bin)\n");
+        printf("5. Prikaz svih slogova (izvestaj.bin)\n");
+        printf("0. Izlaz\n");
+        printf("Opcija: ");
+        if (scanf("%d", &opcija) != 1) return 1;
+
+        switch (opcija) {
+            case 1: logickoBrisanje(); break;
+            case 2: prikaziDatoteku(); break;
+            case 3:
+                printf("Unesite sifru vodica: ");
+                if (scanf("%d", &sifraVodica) != 1) return 1;
+                brojIzletaVodica(sifraVodica);
+                break;
+            case 4: kreirajIzvestaj(); break;
+            case 5: prikaziIzvestaj(); break;
+            case 0: break;
+            default: printf("Nepostojeca opcija.\n");
+        }
+    } while (opcija != 0);
+    return 0;
+}
+
+//definicija_strukture_podataka.h
+#ifndef DEFINICIJE_STRUKTURA_PODATAKA_H
+#define DEFINICIJE_STRUKTURA_PODATAKA_H
+
+#define FBLOKIRANJA 3
+#define FBLOKIRANJA_IZVESTAJ 2
+#define KRAJ_DATOTEKE (-1)
+
+typedef struct {
+    int sifraIzleta;
+    char nazivIzleta[31];
+    int trajanje;
+    int sifraVodica;
+    char imeVodica[21];
+    char drzava[21];
+    int obrisan;
+} SLOG;
+
+typedef struct {
+    SLOG slogovi[FBLOKIRANJA];
+} BLOK;
+
+/* Slog izvestajne sekvencijalne datoteke */
+typedef struct {
+    int sifraVodica;
+    char imeVodica[21];
+    int brojIzleta;
+} SLOG_IZVESTAJ;
+
+typedef struct {
+    SLOG_IZVESTAJ slogovi[FBLOKIRANJA_IZVESTAJ];
+} BLOK_IZVESTAJ;
+
+#endif
+
+
+//operacije_nad_datotekom.h
+#ifndef OPERACIJE_NAD_DATOTEKOM_H
+#define OPERACIJE_NAD_DATOTEKOM_H
+
+#include "definicije_struktura_podataka.h"
+
+void ispisiSlog(SLOG slog);
+void logickoBrisanje(void);
+void prikaziDatoteku(void);
+void brojIzletaVodica(int sifraVodica);
+SLOG_IZVESTAJ *agregirajPodatke(int *brojVodica);
+void kreirajIzvestaj(void);
+void prikaziIzvestaj(void);
+
+#endif
+
+
+
+//operacije_nad_datotekom.c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "operacije_nad_datotekom.h"
+
+/* Pomocna funkcija za ispis jednog sloga */
+void ispisiSlog(SLOG slog) {
+    printf("%d %s %d %d %s %s %d\n", slog.sifraIzleta,
+           slog.nazivIzleta, slog.trajanje, slog.sifraVodica,
+           slog.imeVodica, slog.drzava, slog.obrisan);
+}
+
+/* 1a. Logicko brisanje svih izleta koji traju duze od 12 sati */
+void logickoBrisanje(void) {
+    FILE *fajl = fopen("izleti.bin", "rb+");
+    if (fajl == NULL) {
+        printf("Datoteka ne postoji.\n");
+        return;
+    }
+    BLOK blok;
+    int brojObrisanih = 0;
+    int kraj = 0;
+
+    while (!kraj && fread(&blok, sizeof(BLOK), 1, fajl) == 1) {
+        int izmenjen = 0;
+        for (int i = 0; i < FBLOKIRANJA; i++) {
+            if (blok.slogovi[i].sifraIzleta == KRAJ_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (blok.slogovi[i].obrisan == 0 && blok.slogovi[i].trajanje > 12) {
+                blok.slogovi[i].obrisan = 1;
+                izmenjen = 1;
+                brojObrisanih++;
+            }
+        }
+        if (izmenjen) {
+            fseek(fajl, -(long)sizeof(BLOK), SEEK_CUR);
+            fwrite(&blok, sizeof(BLOK), 1, fajl);
+            fseek(fajl, 0, SEEK_CUR);
+        }
+    }
+    printf("Logicki obrisano izleta: %d\n", brojObrisanih);
+    fclose(fajl);
+}
+
+/* 1b. Prikaz svih slogova sa rednim brojem bloka i sloga */
+void prikaziDatoteku(void) {
+    FILE *fajl = fopen("izleti.bin", "rb");
+    if (fajl == NULL) {
+        printf("Datoteka ne postoji.\n");
+        return;
+    }
+    BLOK blok;
+    int brojBloka = 1;
+    int kraj = 0;
+
+    while (!kraj && fread(&blok, sizeof(BLOK), 1, fajl) == 1) {
+        for (int i = 0; i < FBLOKIRANJA; i++) {
+            SLOG slog = blok.slogovi[i];
+            if (slog.sifraIzleta == KRAJ_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            printf("Blok %d, slog %d: ", brojBloka, i + 1);
+            ispisiSlog(slog);
+        }
+        brojBloka++;
+    }
+    fclose(fajl);
+}
+
+/* 1c. Broj izleta za zadatog turistickog vodica */
+void brojIzletaVodica(int sifraVodica) {
+    FILE *fajl = fopen("izleti.bin", "rb");
+    if (fajl == NULL) {
+        printf("Datoteka ne postoji.\n");
+        return;
+    }
+    BLOK blok;
+    int broj = 0;
+    int kraj = 0;
+
+    while (!kraj && fread(&blok, sizeof(BLOK), 1, fajl) == 1) {
+        for (int i = 0; i < FBLOKIRANJA; i++) {
+            SLOG slog = blok.slogovi[i];
+            if (slog.sifraIzleta == KRAJ_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (slog.obrisan == 0 && slog.sifraVodica == sifraVodica) {
+                broj++;
+            }
+        }
+    }
+    printf("Vodic %d vodi %d izleta.\n", sifraVodica, broj);
+    fclose(fajl);
+}
+
+/* 2a-i. Agregiranje podataka: za svakog vodica broj izleta duzih od 8 sati */
+SLOG_IZVESTAJ *agregirajPodatke(int *brojVodica) {
+    *brojVodica = 0;
+    FILE *fajl = fopen("izleti.bin", "rb");
+    if (fajl == NULL) {
+        printf("Datoteka ne postoji.\n");
+        return NULL;
+    }
+    BLOK blok;
+    SLOG_IZVESTAJ *niz = NULL;
+    int kraj = 0;
+
+    while (!kraj && fread(&blok, sizeof(BLOK), 1, fajl) == 1) {
+        for (int i = 0; i < FBLOKIRANJA; i++) {
+            SLOG slog = blok.slogovi[i];
+            if (slog.sifraIzleta == KRAJ_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            if (slog.obrisan == 1 || slog.trajanje <= 8) continue;
+
+            int j;
+            for (j = 0; j < *brojVodica; j++) {
+                if (niz[j].sifraVodica == slog.sifraVodica) break;
+            }
+
+            if (j == *brojVodica) {
+                SLOG_IZVESTAJ *novi = realloc(niz, (*brojVodica + 1) * sizeof(SLOG_IZVESTAJ));
+                if (novi == NULL) {
+                    printf("Nedovoljno memorije.\n");
+                    free(niz);
+                    fclose(fajl);
+                    *brojVodica = 0;
+                    return NULL;
+                }
+                niz = novi;
+                niz[j].sifraVodica = slog.sifraVodica;
+                strcpy(niz[j].imeVodica, slog.imeVodica);
+                niz[j].brojIzleta = 0;
+                (*brojVodica)++;
+            }
+            niz[j].brojIzleta++;
+        }
+    }
+    fclose(fajl);
+
+    /* Sortiranje po sifri vodica (kljuc sekvencijalne datoteke) */
+    for (int i = 0; i < *brojVodica - 1; i++) {
+        for (int j = 0; j < *brojVodica - 1 - i; j++) {
+            if (niz[j].sifraVodica > niz[j + 1].sifraVodica) {
+                SLOG_IZVESTAJ pom = niz[j];
+                niz[j] = niz[j + 1];
+                niz[j + 1] = pom;
+            }
+        }
+    }
+    return niz;
+}
+
+/* 2a-ii. Upis agregiranih podataka u sekvencijalnu datoteku (f=2) */
+void kreirajIzvestaj(void) {
+    int brojVodica;
+    SLOG_IZVESTAJ *niz = agregirajPodatke(&brojVodica);
+
+    FILE *fajl = fopen("izvestaj.bin", "wb");
+    if (fajl == NULL) {
+        printf("Greska pri kreiranju izvestaj.bin.\n");
+        free(niz);
+        return;
+    }
+    BLOK_IZVESTAJ blok;
+    memset(&blok, 0, sizeof(BLOK_IZVESTAJ));
+    int i = 0;
+
+    for (int k = 0; k < brojVodica; k++) {
+        blok.slogovi[i] = niz[k];
+        i++;
+        if (i == FBLOKIRANJA_IZVESTAJ) {
+            fwrite(&blok, sizeof(BLOK_IZVESTAJ), 1, fajl);
+            memset(&blok, 0, sizeof(BLOK_IZVESTAJ));
+            i = 0;
+        }
+    }
+
+    /* Oznaka kraja datoteke (ako je blok pun, ide u novi blok) */
+    blok.slogovi[i].sifraVodica = KRAJ_DATOTEKE;
+    fwrite(&blok, sizeof(BLOK_IZVESTAJ), 1, fajl);
+
+    printf("Izvestaj kreiran. Broj vodica: %d\n", brojVodica);
+    free(niz);
+    fclose(fajl);
+}
+
+/* 2b. Prikaz svih slogova izvestajne datoteke */
+void prikaziIzvestaj(void) {
+    FILE *fajl = fopen("izvestaj.bin", "rb");
+    if (fajl == NULL) {
+        printf("Datoteka ne postoji.\n");
+        return;
+    }
+    BLOK_IZVESTAJ blok;
+    int brojBloka = 1;
+    int kraj = 0;
+
+    while (!kraj && fread(&blok, sizeof(BLOK_IZVESTAJ), 1, fajl) == 1) {
+        for (int i = 0; i < FBLOKIRANJA_IZVESTAJ; i++) {
+            SLOG_IZVESTAJ slog = blok.slogovi[i];
+            if (slog.sifraVodica == KRAJ_DATOTEKE) {
+                kraj = 1;
+                break;
+            }
+            printf("Blok %d, slog %d: %d %s %d\n", brojBloka, i + 1,
+                   slog.sifraVodica, slog.imeVodica, slog.brojIzleta);
+        }
+        brojBloka++;
+    }
+    fclose(fajl);
+}

@@ -1,3 +1,579 @@
-gjhguihuijk
-yuresrtdgf
-jkbjhfu
+KOLOKVIJUM 1 - MEHATRONIKA (20.H1404)
+KOMPLETNO RESENJE SVA TRI ZADATKA - STM32CubeIDE / HAL / NUCLEO-F401RE
+
+PRETPOSTAVKE
+- LED diode su aktivne na logickoj jedinici (1).
+- Taster PA6 je pull-down: pritisnut = 1, otpusten = 0.
+- Koristi se TIM1 za prekid na 1 ms i TIM3 za kvadraturni enkoder.
+- Kod je u main.c, jer ovaj kolokvijum ne zahteva dodatne lib fajlove.
+- Drzanje pocetnog pritiska duze od 1000 ms takodje vodi iz RUN u
+  BLINK_SET. Za povratak u IDLE potreban je NOVI pritisak.
+- Promena T_Y/T_G primenjuje se na pocetku narednog ciklusa od 1000 ms,
+  tako da sekvenca nikada ne dobije dodatni prelaz Y-G unutar ciklusa.
+- Za neparno T_R prva polovina se zaokruzuje nanize na ceo ms.
+
+VAZNO: Kopiraj samo C kod ispod pojedinog koraka, ne linije KORAK,
+MJESTO i =====. Svi koraci idu redom.
+
+
+======================================================================
+KORAK 1 | STM32CubeIDE | NAPRAVITI
+MJESTO: File > New > STM32 Project
+======================================================================
+
+MCU/MPU Selector -> STM32F401RETx (MCU na ploci NUCLEO-F401RE).
+Project Name: MH_XX_GOD (XX i GOD zameni svojim podacima).
+Targeted Language: C.
+U .ioc: System Core > SYS > Debug = Serial Wire.
+Timebase Source = SysTick (ne TIM1).
+
+
+======================================================================
+KORAK 2 | .ioc | PODESITI
+MJESTO: Clock Configuration
+======================================================================
+
+Koristi HSI = 16 MHz, kao u vezbama.
+PLL Source = HSI
+PLLM = 16
+PLLN = 336
+PLLP = 4
+PLLQ = 7
+System Clock Mux = PLLCLK
+AHB prescaler = /1
+APB1 prescaler = /2
+APB2 prescaler = /1
+
+Proveri:
+SYSCLK/HCLK = 84 MHz
+APB1 peripheral clock = 42 MHz, APB1 timer clock = 84 MHz
+APB2 peripheral clock = 84 MHz, APB2 timer clock = 84 MHz
+
+
+======================================================================
+KORAK 3 | .ioc | PODESITI
+MJESTO: Pinout & Configuration > GPIO
+======================================================================
+
+Klikni na pinove i izaberi:
+
+PA9  -> GPIO_Output   (crvena LED)
+PA8  -> GPIO_Output   (zuta LED)
+PB10 -> GPIO_Output   (zelena LED)
+PA6  -> GPIO_Input    (taster)
+
+Za PA9, PA8, PB10:
+    GPIO output level = Low
+    GPIO mode = Output Push Pull
+    GPIO Pull-up/Pull-down = No pull
+    Maximum output speed = Low
+
+Za PA6:
+    GPIO mode = Input mode
+    GPIO Pull-up/Pull-down = Pull-down
+
+NE koristiti GPIO_EXTI, niti PWM, niti UART; nisu potrebni za zadatak.
+
+
+======================================================================
+KORAK 4 | .ioc | PODESITI
+MJESTO: Timers > TIM1 - vremenski prekid
+======================================================================
+
+Clock Source = Internal Clock
+Prescaler = 83
+Counter Mode = Up
+Counter Period (AutoReload Register) = 999
+Clock Division = DIV1
+Repetition Counter = 0
+Auto-reload preload = Enable (moze i Disable)
+
+NVIC Settings:
+    TIM1 update interrupt and TIM10 global interrupt = ENABLED
+    (TIM1_UP_TIM10_IRQn)
+
+Frekvencija = 84 000 000 / ((83+1)*(999+1)) = 1000 Hz.
+Jedan prekid svakih 1 ms.
+Svi TIM1 izlazni kanali ostaju Disabled.
+
+
+======================================================================
+KORAK 5 | .ioc | PODESITI
+MJESTO: Timers > TIM3 - enkoder
+======================================================================
+
+Combined Channels = Encoder Mode
+Encoder Mode = Encoder Mode TI1 and TI2
+Prescaler = 0
+Counter Mode = Up
+Counter Period = 65535
+Clock Division = DIV1
+Auto-reload preload = Disable
+
+CH1 / IC1 i CH2 / IC2:
+    Polarity = Rising
+    Selection = Direct TI
+    Prescaler = DIV1
+    Input Filter = 4
+
+PINOUT:
+    PB4 -> TIM3_CH1 (ENC_A)
+    PB5 -> TIM3_CH2 (ENC_B)
+
+GPIO Pull-up/Pull-down = No pull (kao u vezbama; podrazumeva se da
+su A/B signali vec definisani na ploci). Ako su u pitanju goli kontakti
+prema GND bez spoljasnjih pull-up otpornika, izaberi Pull-up.
+TIM3 NVIC interrupt ostaje iskljucen.
+
+20 impulsa po krugu x 4 kvadraturna inkrementa = 80 inkremenata.
+Ako CubeIDE dodeli drugim pinovima TIM3_CH1/CH2, promeni ih na PB4/PB5.
+
+
+======================================================================
+KORAK 6 | STM32CubeIDE | GENERISATI
+MJESTO: Project Manager > Code Generator
+======================================================================
+
+Iskljuci "Generate peripheral initialization as a pair of '.c/.h'
+files per peripheral" ako je ukljuceno, da handle-ovi i MX funkcije
+budu u main.c, kao u vezbama.
+
+Keep User Code when re-generating = ukljuceno.
+Ctrl+S -> Yes (Generate Code).
+
+Otvori Core/Src/main.c.
+CubeIDE treba automatski da generise:
+    TIM_HandleTypeDef htim1;
+    TIM_HandleTypeDef htim3;
+    MX_GPIO_Init();
+    MX_TIM1_Init();
+    MX_TIM3_Init();
+
+U Core/Src/stm32f4xx_it.c proveri TIM1_UP_TIM10_IRQHandler:
+treba da poziva HAL_TIM_IRQHandler(&htim1).
+Nemoj rucno pisati MX funkcije niti IRQ handler.
+
+
+======================================================================
+KORAK 7 | main.c | DODATI
+MJESTO: Core/Src/main.c - USER CODE BEGIN PTD
+======================================================================
+
+typedef enum
+{
+    IDLE = 0,
+    RUN,
+    BLINK_SET
+} tFsmState;
+
+
+======================================================================
+KORAK 8 | main.c | DODATI
+MJESTO: Core/Src/main.c - USER CODE BEGIN PD
+======================================================================
+
+#define MAX_COUNT       80
+#define T               1000U
+#define DEBOUNCE_MS     20U
+#define LONG_PRESS_MS   1000U
+
+#define LED_OFF         0U
+#define LED_R           1U
+#define LED_Y           2U
+#define LED_G           4U
+
+
+======================================================================
+KORAK 9 | main.c | DODATI
+MJESTO: Core/Src/main.c - USER CODE BEGIN PV
+======================================================================
+
+volatile uint32_t uSysTime = 0;
+tFsmState uFsmState = IDLE;
+
+// Taster
+uint8_t uBtn = 0;
+uint8_t uBtnPrevious = 0;
+uint8_t uBtnStable = 0;
+uint8_t uBtnPressed = 0;
+uint8_t uBtnLongPressed = 0;
+uint8_t uLongSent = 0;
+uint32_t uBtnChangeTime = 0;
+uint32_t uBtnHoldTime = 0;
+
+// Enkoder
+uint16_t uEncPrevious = 0;
+int32_t iEncDelta = 0;
+int32_t enc_count = 40;
+
+// Vremena svetljenja u RUN
+uint16_t T_Y = 500;
+uint16_t T_G = 500;
+uint16_t uYellowCycleTime = 500;
+uint32_t uRunStartTime = 0;
+
+// Period crvene diode u BLINK_SET
+uint16_t T_R = 500;
+uint32_t uRedStartTime = 0;
+
+// Poslednji prikaz LED dioda
+uint8_t uLedPrevious = 0xFFU;
+
+
+======================================================================
+KORAK 10 | main.c | DODATI
+MJESTO: Core/Src/main.c - USER CODE BEGIN 0 (ceo blok funkcija)
+======================================================================
+
+// ZADATAK 1 - Debounce, pritisak i dugo drzanje tastera
+void button_update(uint32_t sys_ms)
+{
+    uBtn = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
+
+    // Dogadjaji vaze samo u ovom vremenskom prekidu.
+    uBtnPressed = 0;
+    uBtnLongPressed = 0;
+
+    if (uBtn != uBtnPrevious)
+    {
+        uBtnPrevious = uBtn;
+        uBtnChangeTime = sys_ms;
+    }
+
+    // Novo stanje prihvati tek posle najmanje 20 ms.
+    if (uBtn != uBtnStable &&
+        (sys_ms - uBtnChangeTime) >= DEBOUNCE_MS)
+    {
+        uBtnStable = uBtn;
+
+        if (uBtnStable == 1)
+        {
+            uBtnPressed = 1;
+            uBtnHoldTime = sys_ms;
+            uLongSent = 0;
+        }
+        else
+        {
+            uLongSent = 0;
+        }
+    }
+
+    // Dugo drzanje: samo jedan dogadjaj po pritisku.
+    if (uBtnStable == 1 && uBtn == 1 && uLongSent == 0 &&
+        (sys_ms - uBtnHoldTime) > LONG_PRESS_MS)
+    {
+        uBtnLongPressed = 1;
+        uLongSent = 1;
+    }
+}
+
+// ZADATAK 2 - Ocitavanje enkodera
+int32_t get_delta_enc_inc(void)
+{
+    uint16_t uEnc = (uint16_t)TIM3->CNT;
+    int32_t delta_inc = (int32_t)uEnc - (int32_t)uEncPrevious;
+
+    // Ispravka prelaska brojackog registra preko 0/65535.
+    if (delta_inc > 32767)
+        delta_inc -= 65536;
+    else if (delta_inc < -32768)
+        delta_inc += 65536;
+
+    uEncPrevious = uEnc;
+    return delta_inc;
+}
+
+// ZADATAK 2 - Promena vremena zute i zelene diode
+uint16_t get_yellow_time_ms(int32_t delta_inc)
+{
+    enc_count += delta_inc;
+
+    if (enc_count > MAX_COUNT)
+        enc_count = MAX_COUNT;
+    else if (enc_count < 0)
+        enc_count = 0;
+
+    T_Y = (uint16_t)((T * (uint32_t)enc_count) / MAX_COUNT);
+    T_G = (uint16_t)(T - T_Y);
+
+    return T_Y;
+}
+
+// ZADATAK 3 - Promena perioda treperenja crvene diode
+uint16_t get_red_period_ms(int32_t delta_inc)
+{
+    int32_t iPeriod = (int32_t)T_R + delta_inc * 5;
+
+    if (iPeriod > 1000)
+        iPeriod = 1000;
+    else if (iPeriod < 100)
+        iPeriod = 100;
+
+    T_R = (uint16_t)iPeriod;
+    return T_R;
+}
+
+// Digitalni izlazi: u svakom trenutku najvise jedna LED svetli.
+void set_led(uint8_t uLed)
+{
+    if (uLed == uLedPrevious)
+        return;
+
+    // Prvo ugasiti prethodnu LED, zatim ukljuciti novu.
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9 | GPIO_PIN_8, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_RESET);
+
+    switch (uLed)
+    {
+    case LED_R:
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET);
+        break;
+
+    case LED_Y:
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);
+        break;
+
+    case LED_G:
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_SET);
+        break;
+
+    default:
+        break;
+    }
+
+    uLedPrevious = uLed;
+}
+
+// ZADATAK 1, 2 i 3 - Masina konacnih stanja
+void led_fsm(uint32_t sys_ms)
+{
+    uint32_t uElapsed;
+    uint16_t uOldRedPeriod;
+
+    // 1. Prelazi izmedju stanja
+    switch (uFsmState)
+    {
+    case IDLE:
+        if (uBtnPressed == 1)
+        {
+            uFsmState = RUN;
+            uRunStartTime = sys_ms;
+            uYellowCycleTime = T_Y;
+            iEncDelta = 0;
+        }
+        break;
+
+    case RUN:
+        if (uBtnLongPressed == 1)
+        {
+            uFsmState = BLINK_SET;
+            T_R = 500;
+            uRedStartTime = sys_ms;
+            iEncDelta = 0;
+        }
+        break;
+
+    case BLINK_SET:
+        if (uBtnPressed == 1)
+        {
+            uFsmState = IDLE;
+
+            // Svaki ulazak u IDLE vraca pocetno podesavanje.
+            enc_count = 40;
+            T_Y = 500;
+            T_G = 500;
+            uYellowCycleTime = 500;
+        }
+        break;
+    }
+
+    // 2. Ponasanje trenutno aktivnog stanja
+    switch (uFsmState)
+    {
+    case IDLE:
+        set_led(LED_OFF);
+        break;
+
+    case RUN:
+        // Enkoder se u RUN koristi samo za odnos T_Y i T_G.
+        T_Y = get_yellow_time_ms(iEncDelta);
+
+        uElapsed = sys_ms - uRunStartTime;
+
+        // Svaki ciklus traje tacno T = 1000 ms.
+        // Na pocetku novog ciklusa prihvati novo trajanje Y.
+        if (uElapsed >= T)
+        {
+            uElapsed = uElapsed % T;
+            uRunStartTime = sys_ms - uElapsed;
+            uYellowCycleTime = T_Y;
+        }
+
+        // T_Y=0: samo G. T_Y=1000: samo Y.
+        if (uElapsed < uYellowCycleTime)
+            set_led(LED_Y);
+        else
+            set_led(LED_G);
+
+        break;
+
+    case BLINK_SET:
+        // Enkoder sada menja T_R, ne T_Y/T_G.
+        uOldRedPeriod = T_R;
+        T_R = get_red_period_ms(iEncDelta);
+
+        if (T_R == 100)
+        {
+            // Donja granica: crvena stalno ukljucena.
+            set_led(LED_R);
+            uRedStartTime = sys_ms;
+        }
+        else
+        {
+            // Posle izlaska iz 100 ms zapocni novi ciklus ON.
+            if (uOldRedPeriod == 100)
+                uRedStartTime = sys_ms;
+
+            uElapsed = sys_ms - uRedStartTime;
+
+            if (uElapsed >= T_R)
+            {
+                uElapsed = uElapsed % T_R;
+                uRedStartTime = sys_ms - uElapsed;
+            }
+
+            if (uElapsed < T_R / 2U)
+                set_led(LED_R);
+            else
+                set_led(LED_OFF);
+        }
+        break;
+    }
+}
+
+// ZADATAK 1 - Vremenski prekid od 1 kHz (1 ms)
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM1)
+    {
+        uSysTime++;
+
+        // Svakih 1 ms, u SVIM stanjima, i PRE led_fsm().
+        iEncDelta = get_delta_enc_inc();
+        button_update(uSysTime);
+
+        // FSM se poziva svakih 1 ms.
+        led_fsm(uSysTime);
+    }
+}
+
+
+======================================================================
+KORAK 11 | main.c | DODATI
+MJESTO: Core/Src/main.c - USER CODE BEGIN 2 (posle MX inicijalizacija)
+======================================================================
+
+// Pokretanje enkodera (TIM3).
+TIM3->CNT = 0;
+if (HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL) != HAL_OK)
+    Error_Handler();
+uEncPrevious = (uint16_t)TIM3->CNT;
+
+// Pocetno stanje: sve tri LED ugasene.
+set_led(LED_OFF);
+
+// Pokretanje vremenskog prekida (TIM1) TEK na kraju.
+TIM1->CNT = 0;
+__HAL_TIM_CLEAR_FLAG(&htim1, (uint32_t)TIM_FLAG_UPDATE);
+if (HAL_TIM_Base_Start_IT(&htim1) != HAL_OK)
+    Error_Handler();
+
+
+======================================================================
+KORAK 12 | main.c | OSTAVITI PRAZNO
+MJESTO: unutar while (1)
+======================================================================
+
+Nista ne dodavati u while (1). Sve funkcionalnosti se izvrsavaju u TIM1
+prekidu. Glavna funkcija treba da izgleda ovako (ovo je samo pregled,
+NE kopirati ponovo):
+
+int main(void)
+{
+    HAL_Init();
+    SystemClock_Config();
+
+    MX_GPIO_Init();
+    MX_TIM1_Init();
+    MX_TIM3_Init();
+
+    /* USER CODE BEGIN 2 */
+    TIM3->CNT = 0;
+    if (HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL) != HAL_OK)
+        Error_Handler();
+    uEncPrevious = (uint16_t)TIM3->CNT;
+
+    set_led(LED_OFF);
+
+    TIM1->CNT = 0;
+    __HAL_TIM_CLEAR_FLAG(&htim1, (uint32_t)TIM_FLAG_UPDATE);
+    if (HAL_TIM_Base_Start_IT(&htim1) != HAL_OK)
+        Error_Handler();
+    /* USER CODE END 2 */
+
+    /* USER CODE BEGIN WHILE */
+    while (1)
+    {
+        /* USER CODE END WHILE */
+
+        /* USER CODE BEGIN 3 */
+    }
+    /* USER CODE END 3 */
+}
+
+Ako je CubeIDE generisao drugaciji redosled MX inicijalizacija, ostavi
+ga. Vazno je da su sve pre USER CODE BEGIN 2.
+
+NE koristiti HAL_Delay() niti blokirajuce while(flag == 0).
+NE dodavati drugi HAL_TIM_PeriodElapsedCallback().
+
+
+======================================================================
+KORAK 13 | STM32CubeIDE | BUILD I POKRETANJE
+MJESTO: Project > Build Project
+======================================================================
+
+Ctrl+S (sacuvaj sve).
+Project > Clean, zatim Project > Build Project (ili ikona cekica).
+Proveri da nema gresaka.
+Povezi NUCLEO-F401RE preko ST-LINK USB.
+Run/Debug, zatim Resume ako debugger stane na pocetku main-a.
+
+
+======================================================================
+KONTROLNA LISTA
+======================================================================
+
+[ ] IDLE: sve tri diode su ugasene.
+[ ] Kratak pritisak od najmanje 20 ms pokrece RUN.
+[ ] RUN: zuta 500 ms, zelena 500 ms, crvena ugasena.
+[ ] Rotacija enkodera menja enc_count u opsegu 0-80;
+    T_Y = 1000 * enc_count / 80; T_G = 1000 - T_Y.
+    Primer: enc_count = 60 daje Y=750 ms, G=250 ms.
+[ ] T_Y=0: samo zelena; T_Y=1000: samo zuta.
+[ ] Drzanje tastera duze od 1000 ms: BLINK_SET.
+[ ] BLINK_SET: Y/G ugasene; crvena 250 ms ON, 250 ms OFF.
+[ ] Rotacija menja T_R za 5 ms po inkrementu, opseg 100-1000 ms.
+[ ] Ako je T_R=100 ms, crvena je stalno ukljucena.
+[ ] Ako se T_R poveca iznad 100 ms, crvena opet treperi.
+[ ] Otpusti taster, pa ponovo pritisni: povratak u IDLE.
+[ ] Novi pritisak pokrece RUN sa enc_count=40 i T_Y=T_G=500 ms.
+[ ] Enkoder se cita u svakom prekidu, cak i u IDLE.
+[ ] FSM pozvan u TIM1 callback-u svakih 1 ms; nema blokiranja.
+
+PROVERA:
+Sintaksa korisnickog koda proverena GCC-om prema STM32F401 HAL/CMSIS
+zaglavljima iz vezbi 4b. Racunarska simulacija proverila je prelaze
+FSM-a, debounce od 20 ms, tajming RUN, dugo drzanje, saturaciju
+enkodera, treperenje crvene, T_R=100 ms i reset enc_count pri IDLE.
+Pun ARM build i provera na fizickoj STM32 ploci nisu izvrseni.
